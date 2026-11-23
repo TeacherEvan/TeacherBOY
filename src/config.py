@@ -1125,6 +1125,11 @@ class Settings(BaseSettings):
         description="Budget Boss app URL for deep links (e.g., https://budgetboss.app)",
         validation_alias="BUDGETBOSS_APP_URL",
     )
+    line_bot_link_secret: str | None = Field(
+        default=None,
+        description="Shared secret for the Budget Boss LINE link-challenge endpoint",
+        validation_alias="LINE_BOT_LINK_SECRET",
+    )
     receipt_agent_enabled: bool = Field(
         default=True,
         description="Enable receipt scanning agent in TeacherBOY",
