@@ -1414,6 +1414,45 @@ async def _send_text_reply(event: PostbackEvent, line_bot_api: MessagingApi, tex
     )
 
 
+async def _handle_budgetboss_link_command(event: MessageEvent, line_bot_api: MessagingApi, line_user_id: str | None) -> None:
+    """Issue a single-use Budget Boss link code and reply privately.
+
+    The code is user-specific and short-lived, so it must never be issued in a
+    group/room where other members could read and redeem it first.
+    """
+    from linebot.v3.messaging import ReplyMessageRequest, TextMessage
+
+    if not line_user_id:
+        reply = "Please send /link to me in a private chat so I can link your account."
+    elif event.source and (getattr(event.source, "group_id", None) or getattr(event.source, "room_id", None)):
+        reply = "For your privacy, please send /link to me in a private chat."
+    else:
+        from src.services.line_link_service import issue_link_challenge
+
+        result = await issue_link_challenge(line_user_id)
+        if result.get("success"):
+            reply = (
+                "Your Budget Boss link code:\n"
+                f"{result['code']}\n\n"
+                "Enter it in Settings → Link LINE Account within 10 minutes. It works once."
+            )
+        else:
+            error = result.get("error", "unknown error")
+            logger.error(f"Budget Boss link command failed: {error}")
+            reply = f"Could not get a link code right now ({error}). Please try again later."
+
+    if not event.reply_token:
+        return
+    await asyncio.to_thread(
+        line_bot_api.reply_message,
+        ReplyMessageRequest(
+            replyToken=event.reply_token,
+            messages=[TextMessage(text=reply, quick_reply=None, quote_token=None)],  # type: ignore[call-arg]
+            notificationDisabled=False,
+        ),
+    )
+
+
 # Webhook rate limiter - simple in-memory per-IP limiter
 _webhook_rate_limiter: dict[str, list[float]] = defaultdict(list)
 WEBHOOK_RATE_LIMIT = 100  # requests per minute per IP
@@ -1524,6 +1563,15 @@ async def webhook(request: Request) -> JSONResponse:
                                     "🔒 Skipping agent routing for bot's own message (stored in buffer only)",
                                     extra={"correlation_id": correlation_id},
                                 )
+                                continue
+
+                            # Budget Boss account linking: /link issues a
+                            # short-lived single-use code that the app exchanges
+                            # for this LINE identity. Handle it here and never
+                            # forward the command to the agent router.
+                            link_command = (event.message.text or "").strip().lower()
+                            if link_command in {"/link", "/linkaccount", "link account"}:
+                                await _handle_budgetboss_link_command(event, line_bot_api, user_id)
                                 continue
 
                             # Route text message to appropriate agent
